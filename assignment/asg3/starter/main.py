@@ -1,5 +1,6 @@
 import matplotlib.pyplot as plt
 import numpy as np
+import time
 
 class PlotResults:
     """
@@ -195,17 +196,32 @@ class FirstAvailable():
     Naïve method for selecting variables; simply returns the first variable encountered whose domain is larger than one.
     """
     def select_variable(self, grid):
-        # Implement here the first available heuristic
-        pass
+        for i in range(grid.get_width()):
+            for j in range(grid.get_width()):
+                if len(grid.get_cells()[i][j]) > 1:
+                    return (i, j)
+        return None
 
 class MRV():
     """
     Implements the MRV heuristic, which returns one of the variables with smallest domain. 
     """
     def select_variable(self, grid):
-        # Implement here the mrv heuristic
-        pass
+        min_domain_size = float('inf')
+        selected_var = None
 
+        for i in range(grid.get_width()):
+            for j in range(grid.get_width()):
+                domain_size = len(grid.get_cells()[i][j])
+                if domain_size > 1:
+                    if domain_size < min_domain_size or min_domain_size is None :
+                        min_domain_size = domain_size
+                        selected_var = (i, j)
+
+        return selected_var
+
+
+from collections import deque
 
 class AC3:
     """
@@ -286,131 +302,144 @@ class AC3:
         The method runs AC3 for the arcs involving the variables whose values are 
         already assigned in the initial grid. 
         """
-        # Implement here the code for making the CSP arc consistent as a pre-processing step; this method should be called once before search
-        pass
+        Q = []
+        for i in range(grid.get_width()):
+            for j in range(grid.get_width()):
+                if len(grid.get_cells()[i][j]) == 1:
+                    Q.append((i, j))
+
+        self.consistency(grid, Q)
 
     def consistency(self, grid, Q):
         """
         This is a domain-specific implementation of AC3 for Sudoku. 
-
-        It keeps a set of variables to be processed (Q) which is provided as input to the method. 
-        Since this is a domain-specific implementation, we don't need to maintain a graph and a set 
-        of arcs in memory. We can store in Q the cells of the grid and, when processing a cell, we
-        ensure arc consistency of all variables related to this cell by removing the value of
-        cell from all variables in its column, row, and unit. 
-
-        For example, if the method is used as a preprocessing step, then Q is initialized with 
-        all cells that start with a number on the grid. This method ensures arc consistency by
-        removing from the domain of all variables in the row, column, and unit the values of 
-        the cells given as input. Like the general implementation of AC3, the method adds to 
-        Q all variables that have their values assigned during the propagation of the contraints. 
-
-        The method returns True if AC3 detected that the problem can't be solved with the current
-        partial assignment; the method returns False otherwise. 
         """
-        # Implement here the domain-dependent version of AC3.
-        pass
+        # Ensure Q is a deque for efficient operations
+        if not isinstance(Q, deque):
+            Q = deque(Q)
+        
+        # Track processed variables to avoid redundant work
+        seen = set()
+        
+        # Cache grid cells to avoid repeated method calls
+        cells = grid.get_cells()
+            
+        while Q:
+            row, column = Q.popleft()
+            
+            # Skip if already processed
+            if (row, column) in seen:
+                continue
+            seen.add((row, column))
 
+            # Items in Q should always have domain size 1, but check for safety
+            if len(cells[row][column]) != 1:
+                continue
+
+            vars_row, failure_row = self.remove_domain_row(grid, row, column)
+            if failure_row:
+                return True
+
+            vars_col, failure_col = self.remove_domain_column(grid, row, column)
+            if failure_col:
+                return True
+
+            vars_unit, failure_unit = self.remove_domain_unit(grid, row, column)
+            if failure_unit:
+                return True
+
+            # Extend deque directly instead of concatenating lists
+            # Only add cells that now have domain size 1
+            new_vars = []
+            for var_list in (vars_row, vars_col, vars_unit):
+                if var_list:
+                    new_vars.extend(var_list)
+            
+            Q.extend(new_vars)
+
+        return False
 class Backtracking:
     """
     Class that implements backtracking search for solving CSPs. 
     """
 
     def search(self, grid, var_selector):
-        """
-        Implements backtracking search with inference. 
-        """
-        # Implemente here the Backtracking search.
-        pass
+        ac3 = AC3()
 
+        failure = ac3.pre_process_consistency(grid)
+        if failure:
+            return None
 
-file = open('tutorial_problem.txt', 'r')
-# file = open('top95.txt', 'r')
+        def backtrack(current_grid):
+            if current_grid.is_solved():
+                return current_grid
+
+            pos = var_selector.select_variable(current_grid)
+            if pos is None:
+                return None
+
+            i, j = pos
+            # Cache cells access
+            cells = current_grid.get_cells()
+            domain = cells[i][j]
+
+            for d in domain:
+                # Skip redundant consistency check - AC3 will detect inconsistencies
+                # This eliminates duplicate work since AC3 checks all constraints
+                new_grid = current_grid.copy()
+                new_grid.get_cells()[i][j] = d
+                
+                # Early check: ensure no domain is empty after assignment
+                # This provides a quick fail-fast before running full AC3
+                new_cells = new_grid.get_cells()
+                has_empty = any(len(new_cells[r][c]) == 0 
+                              for r in range(new_grid.get_width()) 
+                              for c in range(new_grid.get_width()))
+                if has_empty:
+                    continue
+
+                Q = deque([(i, j)])
+                failure = ac3.consistency(new_grid, Q)
+                if not failure:
+                    result = backtrack(new_grid)
+                    if result is not None:
+                        return result
+
+            return None
+
+        return backtrack(grid)
+
+file = open('top95.txt', 'r')
 problems = file.readlines()
 
+running_time_mrv = []
+running_time_fa = []
+
 for p in problems:
-    # Read problem from string
-    g = Grid()
-    g.read_file(p)
+        # MRV
+    g1 = Grid()
+    g1.read_file(p.strip())
+    bt = Backtracking()
+    mrv = MRV()
+    start = time.perf_counter()
+    sol1 = bt.search(g1, mrv)
+    end = time.perf_counter()
+    running_time_mrv.append(end - start)
 
-    ##### Beginning of tutorial code #####
-    # Print the grid on the screen
-    print('Puzzle')
-    g.print()
+        # FirstAvailable
+    g2 = Grid()
+    g2.read_file(p.strip())
+    fa = FirstAvailable()
+    start = time.perf_counter()
+    sol2 = bt.search(g2, fa)
+    end = time.perf_counter()
+    running_time_fa.append(end - start)
 
-    # # Print the domains of all variables
-    print('Domains of Variables')
-    g.print_domains()
-    print()
-
-    # Iterate over domain values
-    for i in range(g.get_width()):
-        for j in range(g.get_width()):
-
-            print('Domain of ', i, j, ': ', g.get_cells()[i][j])
-
-            for d in g.get_cells()[i][j]:
-                print(d, end=' ')
-            print()
-
-    # # Make a copy of a grid
-    copy_g = g.copy()
-
-    print('Copy (copy_g): ')
-    copy_g.print()
-    print()
-
-    print('Original (g): ')
-    g.print()
-    print()
-
-    # # Removing 2 from the domain of the variable in the first row and second column
-    copy_g.get_cells()[0][1] = copy_g.get_cells()[0][1].replace('2', '')
-
-    # # The domain (0, 1) of copy_g shouldn't have 2 (first list, second element)
-    print('copy_g')
-    copy_g.print_domains()
-    print()
-
-    # # The domain of variable g shouldn't have changed though
-    print('g')
-    g.print_domains()
-    print()
-
-    # Instance of AC3 Object
-    ac3 = AC3()
-
-    # Making all variables in the first row arc consistent with (0, 0), whose value is 4
-    variables_assigned, failure = ac3.remove_domain_row(g, 0, 0)
-
-    # The domain of all variables in the first row must not have 4
-    print('Removed all 4s from the first row')
-    g.print_domains()
-
-    # # variables_assigned contains all variables whose domain reduced to size 1 in the remove_domain_row opeation
-    print('Variables that were assigned by remove_domain_row: ', variables_assigned)
-
-    # # failture returns True if any of the variables in the row were reduced to size 0
-    print('Failure: ', failure)
-    print()
-
-    # # Making all variables in the first column arc consistent with (0, 0), whose value is 4
-    variables_assigned, failure = ac3.remove_domain_column(g, 0, 0)
-
-    # # The domain of all variables in the first column must not have 4
-    print('Removed all 4s from the first column')
-    g.print_domains()
-    print()
-
-    # # Making all variables in the first unit arc consistent with (0, 0), whose value is 4
-    variables_assigned, failure = ac3.remove_domain_unit(g, 0, 0)
-
-    # # The domain of all variables in the first column must not have 4
-    print('Removed all 4s from the first unit')
-    g.print_domains()
-    print()
-
-    print('Is the current grid a solution? ', g.is_solved())
-    ##### End of tutorial code #####
-
-
+plotter = PlotResults()
+plotter.plot_results(
+    running_time_mrv,
+    running_time_fa,
+    "Running Time Backtracking (MRV)",
+    "Running Time Backtracking (FA)",
+    "running_time"
+)
